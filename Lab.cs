@@ -57,8 +57,14 @@ class Lab : Window
         body.Children.Add(new ScrollViewer { Height = 132, Content = journal, Background = Ink(panel) });
         body.Children.Add(Label("Long only   •   Fractional exposure   •   Final close liquidated   •   Simplified price returns across all markets", 13, dim));
         plot.SizeChanged += (_, _) => Draw();
-        timer.Tick += (_, _) => { n = Math.Min(n + Math.Max(1, bars.Length / 200), bars.Length); if (n == bars.Length) timer.Stop(); Refresh(); };
+        timer.Tick += (_, _) => AdvanceReplay();
         Select(markets[0]);
+    }
+    void AdvanceReplay()
+    {
+        n = Math.Min(n + Math.Max(1, bars.Length / 200), bars.Length);
+        if (n == bars.Length) timer.Stop();
+        Refresh();
     }
     void Select(Market m)
     {
@@ -81,8 +87,10 @@ class Lab : Window
     void Run(bool replay)
     {
         timer.Stop();
-        if (!int.TryParse(fast.Text, out int x) || !int.TryParse(slow.Text, out int y) || x < 1 || y <= x || y >= bars.Length || !double.TryParse(cost.Text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double z) || z < 0 || z > 1000)
-            throw new Exception("Use 1 ≤ fast < slow < bar count and 0–1000 bps. Use a decimal point.");
+        if (!int.TryParse(fast.Text, out int x) || !int.TryParse(slow.Text, out int y) || x < 1 || y <= x || y >= bars.Length ||
+            !double.TryParse(cost.Text.Trim().Replace(',','.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double z) ||
+            !double.IsFinite(z) || z < 0 || z > 1000)
+            throw new ArgumentException("Use 1 ≤ fast < slow < bar count and 0–1000 bps. Use a decimal point or comma, without thousands separators.");
         f = x; l = y; fee = z / 10000; n = replay ? 1 : bars.Length; Refresh(); if (replay) timer.Start();
     }
     void Refresh()
@@ -174,6 +182,25 @@ class Lab : Window
                 lab.Select(m); lab.Measure(new Size(1050, 820)); lab.Arrange(new Rect(0, 0, 1050, 820)); lab.Draw();
                 if (lab.result.Equity.Count != 366 || Math.Abs(lab.result.Journal.Sum(t => t.Net) + 100 - lab.result.Equity[^1]) > 1e-7) return 1;
             }
+            foreach (string input in new[] { "0.5", "0,5", " 0,5 " })
+            {
+                lab.cost.Text = input;
+                lab.Run(false);
+                if (lab.fee != 0.00005) return 3;
+            }
+            foreach (string input in new[] { "NaN", "Infinity", "-1", "1001", "1,2.3", "" })
+            {
+                lab.cost.Text = input;
+                try { lab.Run(false); return 4; }
+                catch (ArgumentException) { }
+            }
+            lab.Select(markets[0]);
+            var full = lab.result.Equity.ToArray();
+            lab.Run(true);
+            lab.timer.Stop();
+            if (lab.n != 1 || lab.result.Equity.Count != 2) return 5;
+            while (lab.n < lab.bars.Length) lab.AdvanceReplay();
+            if (!full.SequenceEqual(lab.result.Equity)) return 6;
             var sample = System.IO.Path.GetTempFileName(); try
             {
                 File.WriteAllText(sample, JsonSerializer.Serialize(markets[0].Sample(), new JsonSerializerOptions { WriteIndented = true }));
